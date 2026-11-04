@@ -5,7 +5,7 @@
 
 # Load libraries --------------------------------------------------------------
 
-library(adjustedcranlogs)
+library(cranlogs)
 library(dplyr)
 library(lubridate)
 library(ggplot2)
@@ -15,6 +15,9 @@ library(patchwork)
 library(tscv)
 library(ggpattern)
 
+# Use R's native gradients, avoiding the optional magick dependency.
+options(ggpattern_use_R4.1_gradients = TRUE)
+
 
 # Configuration ---------------------------------------------------------------
 
@@ -23,6 +26,18 @@ invisible(Sys.setlocale("LC_TIME", "C"))
 rolling_window <- 7
 release_window_days <- 30
 histogram_bins <- 30
+base_font_size <- 18
+axis_font_size <- 16
+annotation_font_size <- 5
+
+theme_downloads <- function() {
+  theme_tscv(base_size = base_font_size) +
+    theme(
+      axis.text = element_text(size = axis_font_size, colour = "grey25"),
+      axis.title = element_text(size = base_font_size),
+      plot.subtitle = element_text(size = base_font_size - 1, lineheight = 1.15)
+    )
+}
 
 col_main <- "steelblue"
 col_light <- "lightsteelblue"
@@ -37,24 +52,22 @@ package_name <- "tscv"
 
 if (package_name == "echos") {
 
-  start_date <- as.Date("2025-02-01")
-
   release_dates <- tibble::tribble(
     ~version, ~release_date,
     "v1.0.1", as.Date("2025-02-11"),
     "v1.0.2", as.Date("2025-06-23"),
     "v1.0.3", as.Date("2026-02-22"),
-    "v1.0.4", as.Date("2026-06-15")
+    "v1.0.4", as.Date("2026-06-15"),
+    "v1.0.5", as.Date("2026-10-22")
   )
 
 } else if (package_name == "tscv") {
 
-  start_date <- as.Date("2026-05-01")
-
   release_dates <- tibble::tribble(
     ~version, ~release_date,
     "v1.0.0", as.Date("2026-05-13"),
-    "v1.0.1", as.Date("2026-09-02")
+    "v1.0.1", as.Date("2026-09-02"),
+    "v1.0.2", as.Date("2026-10-21")
   )
 
 } else {
@@ -62,6 +75,8 @@ if (package_name == "echos") {
   stop("Unknown package: ", package_name)
 }
 
+# Start the analysis on the first CRAN release date for the selected package.
+start_date <- min(release_dates$release_date)
 end_date <- Sys.Date()
 
 
@@ -69,7 +84,10 @@ end_date <- Sys.Date()
 
 # Download data ---------------------------------------------------------------
 
-downloads <- adj_cran_downloads(
+# Raw daily counts from the RStudio CRAN mirror; no automated-download or
+# package-update adjustments are applied.
+
+downloads <- cranlogs::cran_downloads(
   packages = package_name,
   from = start_date,
   to = end_date
@@ -78,7 +96,7 @@ downloads <- adj_cran_downloads(
 downloads <- downloads |>
   transmute(
     date = as.Date(date),
-    downloads = pmax(adjusted_downloads, 0)) |>
+    downloads = count) |>
   arrange(date)
 
 
@@ -100,9 +118,19 @@ data_end_date <- max(downloads$date, na.rm = TRUE)
 
 mean_daily_downloads <- mean(downloads$downloads, na.rm = TRUE)
 median_daily_downloads <- median(downloads$downloads, na.rm = TRUE)
+min_daily_downloads <- min(downloads$downloads, na.rm = TRUE)
+max_daily_downloads <- max(downloads$downloads, na.rm = TRUE)
+daily_quartiles <- quantile(downloads$downloads, c(0.25, 0.75), na.rm = TRUE)
+daily_iqr <- IQR(downloads$downloads, na.rm = TRUE)
+n_days <- n_distinct(downloads$date[is.finite(downloads$downloads)])
 
 last_cumulative_observation <- downloads |>
   slice_tail(n = 1)
+
+# Keep the axis close to the observed total, with room for the final label.
+cumulative_axis_max <- max(
+  1, max(downloads$cumulative_downloads, na.rm = TRUE)
+) * 1.10
 
 daily_label_y <- max(downloads$downloads, na.rm = TRUE) * 0.95
 
@@ -130,25 +158,47 @@ monthly_downloads <- downloads |>
     .groups = "drop") |>
   arrange(month)
 
-monthly_downloads <- monthly_downloads |>
-  mutate(
-    downloads_lag = lag(downloads),
-    change_pct = downloads / downloads_lag - 1
-  )
+# Interpolate monthly totals with base R's cubic spline.
+monthly_curve <- monthly_downloads
+monthly_labels <- monthly_downloads |>
+  mutate(label = character(n()), label_hjust = numeric(n()))
 
-monthly_downloads <- monthly_downloads |>
-  mutate(
-    label = if_else(
-      is.na(change_pct),
-      comma(downloads),
-      paste0(
-        comma(downloads),
-        "\n",
-        if_else(change_pct > 0, "+", ""),
-        percent(change_pct, accuracy = 1)
-      )
-    )
+if (nrow(monthly_downloads) >= 2L) {
+  monthly_spline <- stats::spline(
+    x = as.numeric(monthly_downloads$month),
+    y = monthly_downloads$downloads,
+    n = 10L * nrow(monthly_downloads)
   )
+  monthly_curve <- tibble::tibble(
+    month = as.Date(monthly_spline$x, origin = "1970-01-01"),
+    downloads = monthly_spline$y
+  )
+}
+
+
+if (nrow(monthly_downloads) > 0L) {
+  # Use the first occurrence of tied extrema and combine roles at each month.
+  monthly_label_rows <- c(
+    First = 1L,
+    Last = nrow(monthly_downloads),
+    Min = which.min(monthly_downloads$downloads),
+    Max = which.max(monthly_downloads$downloads)
+  )
+  selected_rows <- sort(unique(unname(monthly_label_rows)))
+  monthly_labels <- monthly_downloads[selected_rows, ]
+  monthly_labels$label <- vapply(selected_rows, function(row) {
+    roles <- names(monthly_label_rows)[monthly_label_rows == row]
+    paste0(
+      paste(roles, collapse = " / "), ": ",
+      comma(monthly_downloads$downloads[row]),
+      "\n", format(monthly_downloads$month[row], "%Y-%m")
+    )
+  }, character(1))
+  monthly_labels$label_hjust <- ifelse(
+    selected_rows == 1L, 0,
+    ifelse(selected_rows == nrow(monthly_downloads), 1, 0.5)
+  )
+}
 
 
 # Prepare release dates -------------------------------------------------------
@@ -238,7 +288,9 @@ p_daily <- p_daily +
   geom_line(
     aes(y = rolling_downloads),
     colour = col_main,
-    linewidth = 1.1
+    linewidth = 1.1,
+    # The first rolling_window - 1 days do not yet have a full rolling average.
+    na.rm = TRUE
   )
 
 p_daily <- p_daily +
@@ -257,10 +309,13 @@ p_daily <- p_daily +
       x = release_date,
       y = daily_label_y,
       label = release_label),
-    size = 3.1,
+    size = annotation_font_size,
     vjust = 1,
     label.padding = grid::unit(0.15, "lines")
   )
+
+p_daily <- p_daily +
+  scale_x_date(date_labels = "%Y-%m")
 
 p_daily <- p_daily +
   scale_y_continuous(
@@ -272,7 +327,7 @@ p_daily <- p_daily +
   labs(
     title = "(a) Daily downloads",
     subtitle = paste0(
-      "Adjusted daily downloads and ",
+      "Daily downloads and ",
       rolling_window,
       "-day average"),
     x = NULL,
@@ -280,7 +335,7 @@ p_daily <- p_daily +
   )
 
 p_daily <- p_daily +
-  theme_tscv()
+  theme_downloads()
 
 
 # Cumulative downloads --------------------------------------------------------
@@ -300,7 +355,7 @@ p_cumulative <- p_cumulative +
     pattern = "gradient",
     fill = "#00000000",
     colour = NA,
-    pattern_fill = "#00000000",
+    pattern_fill = scales::alpha(col_light, 0),
     pattern_fill2 = col_light
   )
 
@@ -333,6 +388,7 @@ p_cumulative <- p_cumulative +
         comma(cumulative_downloads)
       )
     ),
+    size = annotation_font_size,
     hjust = 1.1,
     vjust = -0.6,
     label.padding = grid::unit(0.2, "lines")
@@ -340,25 +396,28 @@ p_cumulative <- p_cumulative +
 
 p_cumulative <- p_cumulative +
   scale_x_date(
+    date_labels = "%Y-%m",
     expand = expansion(mult = c(0.02, 0.05))
   )
 
 p_cumulative <- p_cumulative +
   scale_y_continuous(
     labels = comma,
-    expand = expansion(mult = c(0.02, 0.15))
+    limits = c(0, cumulative_axis_max),
+    breaks = breaks_pretty(n = 5),
+    expand = expansion(mult = c(0, 0))
   )
 
 p_cumulative <- p_cumulative +
   labs(
     title = "(b) Cumulative downloads",
-    subtitle = "Adjusted cumulative downloads",
+    subtitle = "Cumulative downloads",
     x = NULL,
     y = NULL
   )
 
 p_cumulative <- p_cumulative +
-  theme_tscv()
+  theme_downloads()
 
 
 # Distribution of daily downloads --------------------------------------------
@@ -366,116 +425,99 @@ p_cumulative <- p_cumulative +
 p_daily_histogram <- ggplot(
   data = downloads,
   aes(x = downloads)
-)
-
-p_daily_histogram <- p_daily_histogram +
+) +
+  annotate(
+    geom = "rect",
+    xmin = daily_quartiles[1],
+    xmax = daily_quartiles[2],
+    ymin = -Inf,
+    ymax = Inf,
+    fill = col_main,
+    alpha = 0.08
+  ) +
   geom_histogram(
     bins = histogram_bins,
     fill = col_light,
-    colour = "white"
-  )
-
-p_daily_histogram <- p_daily_histogram +
+    colour = "white",
+    alpha = 0.85
+  ) +
   geom_vline(
     xintercept = mean_daily_downloads,
     colour = col_main,
-    linewidth = 1,
+    linewidth = 0.7,
     linetype = "dashed"
-  )
-
-p_daily_histogram <- p_daily_histogram +
+  ) +
   geom_vline(
     xintercept = median_daily_downloads,
-    colour = "black",
-    linewidth = 1,
+    colour = "grey35",
+    linewidth = 0.7,
     linetype = "dotted"
-  )
-
-p_daily_histogram <- p_daily_histogram +
-  annotate(
-    geom = "label",
-    x = mean_daily_downloads,
-    y = Inf,
-    label = paste0(
-      "Mean: ",
-      number(mean_daily_downloads, accuracy = 0.1)
-    ),
-    colour = col_main,
-    vjust = 1.5,
-    hjust = -0.05
-  )
-
-p_daily_histogram <- p_daily_histogram +
-  annotate(
-    geom = "label",
-    x = median_daily_downloads,
-    y = Inf,
-    label = paste0(
-      "Median: ",
-      comma(median_daily_downloads)
-    ),
-    colour = "black",
-    vjust = 3.2,
-    hjust = -0.05
-  )
-
-p_daily_histogram <- p_daily_histogram +
-  scale_x_continuous(labels = comma)
-
-p_daily_histogram <- p_daily_histogram +
-  scale_y_continuous(labels = comma)
-
-p_daily_histogram <- p_daily_histogram +
+  ) +
+  scale_x_continuous(labels = comma) +
+  scale_y_continuous(labels = comma) +
   labs(
     title = "(c) Distribution",
-    subtitle = "Adjusted daily downloads",
-    x = "Adjusted daily downloads",
+    subtitle = paste0(
+      "Mean: ", number(mean_daily_downloads, accuracy = 0.1), " (dashed)",
+      "  |  Median: ", comma(median_daily_downloads), " (dotted)",
+      "\nMin: ", comma(min_daily_downloads),
+      "  |  Max: ", comma(max_daily_downloads),
+      "  |  IQR: ", number(daily_iqr, accuracy = 0.1),
+      " (", number(daily_quartiles[1], accuracy = 0.1),
+      "\u2013", number(daily_quartiles[2], accuracy = 0.1), ", shaded)"
+    ),
+    x = "Daily downloads",
     y = "Number of days"
-  )
-
-p_daily_histogram <- p_daily_histogram +
-  theme_tscv()
+  ) +
+  theme_downloads()
 
 
 # Monthly downloads -----------------------------------------------------------
 
 p_monthly <- ggplot(
   data = monthly_downloads,
-  aes(
-    x = month,
-    y = downloads
-  )
-)
-
-p_monthly <- p_monthly +
-  geom_col(
-    fill = col_light
-  )
-
-p_monthly <- p_monthly +
-  geom_text(
-    aes(label = label),
-    vjust = -0.3,
-    size = 3.2,
-    lineheight = 0.9
-  )
-
-p_monthly <- p_monthly +
+  aes(x = month, y = downloads)
+) +
+  geom_area_pattern(
+    data = monthly_curve,
+    stat = "identity",
+    position = "identity",
+    pattern = "gradient",
+    fill = "#00000000",
+    colour = NA,
+    pattern_fill = scales::alpha(col_light, 0),
+    pattern_fill2 = col_light
+  ) +
+  geom_line(
+    data = monthly_curve,
+    colour = col_main,
+    linewidth = 1.1
+  ) +
+  geom_point(colour = col_main, size = 2.5) +
+  geom_label(
+    data = monthly_labels,
+    aes(label = label, hjust = label_hjust),
+    vjust = -0.6,
+    size = annotation_font_size,
+    label.padding = grid::unit(0.15, "lines")
+  ) +
+  scale_x_date(
+    date_breaks = if (nrow(monthly_downloads) <= 8L) "2 months" else "6 months",
+    date_labels = "%Y-%m",
+    expand = expansion(mult = c(0.06, 0.06))
+  ) +
   scale_y_continuous(
     labels = comma,
-    expand = expansion(mult = c(0, 0.18))
-  )
-
-p_monthly <- p_monthly +
+    limits = c(0, NA),
+    expand = expansion(mult = c(0.02, 0.3))
+  ) +
   labs(
     title = "(d) Monthly downloads",
-    subtitle = "Monthly totals and month-over-month change",
+    subtitle = "Monthly totals; complete months",
     x = NULL,
     y = NULL
-  )
-
-p_monthly <- p_monthly +
-  theme_tscv()
+  ) +
+  theme_downloads()
 
 
 # Release impact --------------------------------------------------------------
@@ -509,7 +551,7 @@ p_release_impact <- p_release_impact +
     ),
     position = position_nudge(x = -0.23),
     vjust = -0.3,
-    size = 3.1
+    size = annotation_font_size
   )
 
 p_release_impact <- p_release_impact +
@@ -520,7 +562,7 @@ p_release_impact <- p_release_impact +
     ),
     position = position_nudge(x = 0.23),
     vjust = -0.3,
-    size = 3.1,
+    size = annotation_font_size,
     lineheight = 0.9
   )
 
@@ -534,7 +576,7 @@ p_release_impact <- p_release_impact +
   labs(
     title = "(e) Release impact",
     subtitle = paste0(
-      "Adjusted downloads, ±",
+      "Downloads, \u00b1",
       release_window_days,
       " days"
     ),
@@ -543,7 +585,7 @@ p_release_impact <- p_release_impact +
   )
 
 p_release_impact <- p_release_impact +
-  theme_tscv()
+  theme_downloads()
 
 
 # Combine plots ===============================================================
@@ -559,21 +601,20 @@ p_downloads <- p_downloads +
       package_name,
       "} (",
       start_date,
-      "–",
+      "\u2013",
       end_date,
-      ")"
+      ") (n = ",
+      comma(n_days),
+      " days)"
     ),
     theme = theme(
       plot.title = element_text(
-        size = 20,
+        size = 28,
         face = "bold",
         hjust = 0
       )
     )
   )
-
-p_downloads
-
 
 # Save figure =================================================================
 
@@ -590,5 +631,8 @@ ggsave(
   height = figure_height,
   units = "in",
   dpi = 300,
+  # Cairo renders native gradients consistently in PNG output on Windows.
+  device = grDevices::png,
+  type = "cairo",
   bg = "white"
 )

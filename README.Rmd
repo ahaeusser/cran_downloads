@@ -13,9 +13,11 @@ knitr::opts_chunk$set(
 
 # Download Statistics
 
-Download statistics are based on the [`adjustedcranlogs`](https://CRAN.R-project.org/package=adjustedcranlogs) package rather than on raw CRAN download counts. The package uses data from the RStudio CRAN mirror and adjusts the observed downloads for systematic effects that can inflate raw counts, such as automated CRAN-wide downloads and re-download spikes following package updates.
+Download statistics are retrieved with the [`cranlogs`](https://CRAN.R-project.org/package=cranlogs) package using `cranlogs::cran_downloads()`. The data contain raw daily download counts recorded by the RStudio CRAN mirror.
 
-These adjustments provide a more representative indication of actual package usage and make download trends easier to interpret. The resulting statistics should nevertheless be understood as estimates based on downloads recorded by the RStudio CRAN mirror rather than as complete counts across all CRAN mirrors.
+No adjustments are applied for automated downloads or repeated downloads following package updates. The counts cover this mirror only and do not measure unique users or installations.
+
+The analysis is implemented in [`cran_downloads.R`](cran_downloads.R) and starts on each package's first CRAN release date. The figures show daily downloads with a 7-day rolling average, cumulative downloads, the daily download distribution, monthly totals for completed months, and downloads in the 30 days before and after eligible package releases. Monthly curves are interpolated with base R's `spline()`; points and annotations show observed monthly totals.
 
 ## <sub><img src="figures/logo_echos.png" width="30"></sub> R package {echos}
 

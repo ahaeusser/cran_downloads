@@ -425,7 +425,9 @@ p_cumulative <- p_cumulative +
 p_daily_histogram <- ggplot(
   data = downloads,
   aes(x = downloads)
-) +
+)
+
+p_daily_histogram <- p_daily_histogram +
   annotate(
     geom = "rect",
     xmin = daily_quartiles[1],
@@ -434,27 +436,39 @@ p_daily_histogram <- ggplot(
     ymax = Inf,
     fill = col_main,
     alpha = 0.08
-  ) +
+  )
+
+p_daily_histogram <- p_daily_histogram +
   geom_histogram(
     bins = histogram_bins,
     fill = col_light,
     colour = "white",
     alpha = 0.85
-  ) +
+  )
+
+p_daily_histogram <- p_daily_histogram +
   geom_vline(
     xintercept = mean_daily_downloads,
     colour = col_main,
     linewidth = 0.7,
     linetype = "dashed"
-  ) +
+  )
+
+p_daily_histogram <- p_daily_histogram +
   geom_vline(
     xintercept = median_daily_downloads,
     colour = "grey35",
     linewidth = 0.7,
     linetype = "dotted"
-  ) +
-  scale_x_continuous(labels = comma) +
-  scale_y_continuous(labels = comma) +
+  )
+
+p_daily_histogram <- p_daily_histogram +
+  scale_x_continuous(labels = comma)
+
+p_daily_histogram <- p_daily_histogram +
+  scale_y_continuous(labels = comma)
+
+p_daily_histogram <- p_daily_histogram +
   labs(
     title = "(c) Distribution",
     subtitle = paste0(
@@ -468,7 +482,9 @@ p_daily_histogram <- ggplot(
     ),
     x = "Daily downloads",
     y = "Number of days"
-  ) +
+  )
+
+p_daily_histogram <- p_daily_histogram +
   theme_downloads()
 
 
@@ -477,7 +493,9 @@ p_daily_histogram <- ggplot(
 p_monthly <- ggplot(
   data = monthly_downloads,
   aes(x = month, y = downloads)
-) +
+)
+
+p_monthly <- p_monthly +
   geom_area_pattern(
     data = monthly_curve,
     stat = "identity",
@@ -487,36 +505,64 @@ p_monthly <- ggplot(
     colour = NA,
     pattern_fill = scales::alpha(col_light, 0),
     pattern_fill2 = col_light
-  ) +
+  )
+
+p_monthly <- p_monthly +
   geom_line(
     data = monthly_curve,
     colour = col_main,
     linewidth = 1.1
-  ) +
-  geom_point(colour = col_main, size = 2.5) +
+  )
+
+p_monthly <- p_monthly +
+  geom_point(colour = col_main, size = 2.5)
+
+p_monthly <- p_monthly +
+  geom_point(
+    data = monthly_labels,
+    colour = col_main,
+    size = 4
+  )
+
+p_monthly <- p_monthly +
+  geom_point(
+    data = monthly_labels,
+    colour = "white",
+    size = 2
+  )
+
+p_monthly <- p_monthly +
   geom_label(
     data = monthly_labels,
     aes(label = label, hjust = label_hjust),
     vjust = -0.6,
     size = annotation_font_size,
     label.padding = grid::unit(0.15, "lines")
-  ) +
+  )
+
+p_monthly <- p_monthly +
   scale_x_date(
     date_breaks = if (nrow(monthly_downloads) <= 8L) "2 months" else "6 months",
     date_labels = "%Y-%m",
     expand = expansion(mult = c(0.06, 0.06))
-  ) +
+  )
+
+p_monthly <- p_monthly +
   scale_y_continuous(
     labels = comma,
     limits = c(0, NA),
     expand = expansion(mult = c(0.02, 0.3))
-  ) +
+  )
+
+p_monthly <- p_monthly +
   labs(
     title = "(d) Monthly downloads",
     subtitle = "Monthly totals; complete months",
     x = NULL,
     y = NULL
-  ) +
+  )
+
+p_monthly <- p_monthly +
   theme_downloads()
 
 
